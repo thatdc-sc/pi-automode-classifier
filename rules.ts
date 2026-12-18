@@ -53,6 +53,8 @@ export interface Verdict {
 }
 
 const HOME = os.homedir();
+// On Windows Pi runs commands in Git Bash, which spells paths its own way: see fromGitBash.
+const WINDOWS = process.platform === "win32";
 const RANK: Record<Action, number> = { allow: 0, classify: 1, ask: 2, deny: 3 };
 function worst(...verdicts: Verdict[]): Verdict {
   const hold = (v: Verdict) => (v.locked ? 3 : v.critical ? 2 : v.firm ? 1 : 0);
@@ -96,7 +98,9 @@ export function within(p: string, dir: string, strict = false): boolean {
   return rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 
-const TMP_DIRS = [...new Set(["/tmp", "/var/tmp", os.tmpdir()].map(realish))];
+// On Windows /tmp and /var/tmp would resolve to the root of the current drive, which is not a
+// temp directory there. Git Bash's own /tmp is the user's temp directory, which fromGitBash maps.
+const TMP_DIRS = [...new Set((WINDOWS ? [os.tmpdir()] : ["/tmp", "/var/tmp", os.tmpdir()]).map(realish))];
 const DEV_SINKS = /^\/dev\/(null|zero|stdout|stderr|tty|fd\/\d+)$/;
 
 // Where the content of a file written in this session came from: the agent itself (write tool,
@@ -226,6 +230,16 @@ function allowedBy(argv: string[], allow: Matcher[]): boolean {
   return allow.some((m) => m.test(raw) || (plain !== "" && m.test(plain)));
 }
 
+// Git Bash on Windows writes a drive as /c/..., keeps /dev/null and the other /dev sinks, and
+// mounts the user's temp directory at /tmp. Read as Windows paths they would all land on the
+// root of the current drive. Other paths, Windows ones included, are left as they are.
+function fromGitBash(word: string): string {
+  const drive = /^\/([a-zA-Z])(\/.*)?$/.exec(word);
+  if (drive) return `${drive[1].toUpperCase()}:${drive[2] ?? "/"}`;
+  if (/^\/tmp(\/|$)/.test(word)) return os.tmpdir() + word.slice("/tmp".length);
+  return word;
+}
+
 // Absolute path for a shell word, or undefined when it cannot be known (variable, ~user,
 // relative path after an unknown cd).
 const expandVars = (word: string, scope: Scope) => word.replace(/\$\{(\w+)\}|\$(\w+)/g, (m, a, b) => ((a ?? b) === "PWD" ? scope.cwd : scope.vars?.get(a ?? b)) ?? m);
@@ -234,6 +248,11 @@ function resolveWord(word: string, scope: Scope): string | undefined {
   if (/[$`]/.test(word)) return undefined;
   if (word === "~" || word.startsWith("~/")) word = HOME + word.slice(1);
   else if (word.startsWith("~")) return undefined;
+  if (WINDOWS) {
+    // Kept in POSIX form, so DEV_SINKS and the device checks see them as on Linux.
+    if (/^\/dev(\/|$)/.test(word)) return word;
+    word = fromGitBash(word);
+  }
   if (!path.isAbsolute(word)) {
     if (!scope.cwd) return undefined;
     word = path.resolve(scope.cwd, word);
@@ -247,14 +266,18 @@ const isGuarded = (p: string | undefined, scope: Scope) => !!p && scope.guarded.
 // in every directory. A change to them changes what later sessions do, so it asks you, also with
 // the chat decider. Your own allow rules can replace that ask.
 const CONTEXT_FILES = new Set(["AGENTS.md", "AGENTS.override.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"]);
-const isPiFile = (p: string | undefined, scope: Scope) => !!p && (p.split("/").includes(".pi") || CONTEXT_FILES.has(path.basename(p)) || scope.piDirs.some((d) => within(p, d)));
+const isPiFile = (p: string | undefined, scope: Scope) => !!p && (p.split(/[\\/]/).includes(".pi") || CONTEXT_FILES.has(path.basename(p)) || scope.piDirs.some((d) => within(p, d)));
 const piAsk = (reason: string): Verdict => ({ action: "ask", reason, firm: true });
 const inTmp = (p: string) => TMP_DIRS.some((d) => within(p, d, true));
 // Provably inside the project or a temp directory.
 const isLocal = (p: string | undefined, scope: Scope) =>
   !!p && ((!!scope.root && within(p, scope.root)) || inTmp(p) || scope.allowed.some((d) => within(p, d)));
-// /, a top-level directory, $HOME or a parent of it.
-export const isRootLike = (p: string) => p === "/" || path.dirname(p) === "/" || within(HOME, p);
+// /, a top-level directory, $HOME or a parent of it. On Windows the root is the root of p's own
+// drive (C:\, D:\) or share, not /.
+export const isRootLike = (p: string) => {
+  const { root } = path.parse(p);
+  return p === root || path.dirname(p) === root || within(HOME, p);
+};
 const BARE_GLOB = /^(\*|\.\*|\.\[!\.\]\*|\{.*\})$/;
 
 // The folder a session permission for `p` would cover: the git checkout or worktree it is in,
@@ -263,7 +286,8 @@ const BARE_GLOB = /^(\*|\.\*|\.\[!\.\]\*|\{.*\})$/;
 function folderFor(p: string | undefined): string | undefined {
   if (!p) return undefined;
   const parent = path.dirname(p);
-  for (let d = parent; !isRootLike(d); d = path.dirname(d)) {
+  // The second test stops at the top of any path, also one isRootLike does not know.
+  for (let d = parent; !isRootLike(d) && path.dirname(d) !== d; d = path.dirname(d)) {
     if (fs.existsSync(path.join(d, ".git"))) return d;
   }
   return isRootLike(parent) ? undefined : parent;
@@ -852,7 +876,7 @@ function rm(args: string[], scope: Scope): Verdict {
     if (isGuarded(p, scope)) verdict = worst(verdict, guardAsk("rm deletes the auto-mode guard's own files"));
     else if (isPiFile(p, scope)) verdict = worst(verdict, piAsk(`rm deletes ${scope.product}'s own files: ${t}`));
     else if (!isLocal(p, scope)) verdict = worst(verdict, outside(`rm deletes outside the working directory: ${t}`, p));
-    else if (recursive && scope.root && (p === scope.root || (bare && path.dirname(p!) === scope.root) || /(^|\/)\.git(\/|$)/.test(p!))) {
+    else if (recursive && scope.root && (p === scope.root || (bare && path.dirname(p!) === scope.root) || /(^|[\\/])\.git([\\/]|$)/.test(p!))) {
       verdict = worst(verdict, ask(`rm -r of ${t} deletes the whole project or its git data`));
     }
   }
