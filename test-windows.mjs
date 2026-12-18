@@ -15,7 +15,7 @@ Object.defineProperty(process, "platform", { value: "win32" });
 process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "pi-automode-classifier-windows-")));
 // path.win32.resolve reads the drive of a path like \\x from the working directory, as on Windows.
 process.cwd = () => "C:\\Code\\project";
-const { bashVerdict, fileVerdict, makeScope } = await import("./rules.ts");
+const { bashVerdict, fileVerdict, makeScope, readVerdict } = await import("./rules.ts");
 
 const project = "C:\\Code\\project";
 const scope = () => makeScope(project, ["C:\\Users\\tester\\.pi\\agent\\settings.json"], { piDirs: ["C:\\Users\\tester\\.pi\\agent"] });
@@ -27,6 +27,7 @@ const check = (want, got, label) => {
 };
 const bash = (want, command) => check(want, bashVerdict(command, scope()), command);
 const file = (want, tool, target) => check(want, fileVerdict(tool, target, scope()), `${tool} ${target}`);
+const read = (want, target) => check(want, readVerdict("read", target, scope()) ?? { action: "allow", reason: "" }, `read ${target}`);
 
 // Roots: the root of any drive, in Windows and Git Bash spelling, and the folders right under it.
 bash("deny", "rm -rf C:/Users");
@@ -65,6 +66,16 @@ bash("ask", "echo x > .pi/extensions/x.ts");
 bash("ask", "rm -rf .git");
 bash("ask", "rm -rf /c/Code/project/.git");
 file("ask", "edit", "C:\\Users\\tester\\.pi\\agent\\settings.json");
+
+// Credential places, also when the read tool gets a Windows path with backslashes.
+read("ask", "C:\\Users\\tester\\.azure\\msal_token_cache.json");
+read("ask", "C:\\Users\\tester\\.kube\\config");
+read("ask", "C:\\Users\\tester\\.config\\gh\\hosts.yml");
+read("ask", "C:\\Users\\tester\\.docker\\config.json");
+read("ask", "C:/Users/tester/.azure/msal_token_cache.json");
+read("allow", "C:\\Users\\tester\\.ssh\\known_hosts");
+read("allow", "C:\\Users\\tester\\.aws\\config");
+bash("ask", "cat /c/Users/tester/.kube/config");
 
 // Unchanged: ordinary work inside the project.
 file("allow", "write", "src\\notes.txt");

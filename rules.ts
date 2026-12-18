@@ -350,6 +350,8 @@ const SECRET_NAMES =
 
 function isSecretPath(p: string): boolean {
   const name = path.basename(p);
+  // The places above are written with /. A Windows path, as the read tool gets it, uses \.
+  if (WINDOWS) p = p.replace(/\\/g, "/");
   // Public keys, host lists, client settings, env templates and certificates hold nothing secret.
   if (/\.pub$|^known_hosts|^authorized_keys$|^\.env\.(example|sample|template|dist|defaults?)$/i.test(name)) return false;
   if (/\/\.(ssh|aws)\/config$/.test(p)) return false;
