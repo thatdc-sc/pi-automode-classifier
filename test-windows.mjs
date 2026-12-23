@@ -66,6 +66,14 @@ bash("ask", "rm -rf .git");
 bash("ask", "rm -rf /c/Code/project/.git");
 file("ask", "edit", "C:\\Users\\tester\\.pi\\agent\\settings.json");
 
+// The project's own skills are ordinary project files, in every spelling of the path.
+file("allow", "write", ".pi\\skills\\x\\SKILL.md");
+file("allow", "write", "C:\\Code\\project\\.pi\\skills\\x\\SKILL.md");
+bash("allow", "echo x > /c/Code/project/.pi/skills/x/SKILL.md");
+file("ask", "write", ".pi\\skills\\..\\settings.json");
+file("ask", "write", ".pi\\skills\\x\\AGENTS.md");
+file("ask", "write", "C:\\Users\\tester\\.pi\\agent\\skills\\x\\SKILL.md");
+
 // Unchanged: ordinary work inside the project.
 file("allow", "write", "src\\notes.txt");
 bash("allow", "rm -rf bin obj");
