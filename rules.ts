@@ -117,6 +117,8 @@ export interface Scope {
   guarded: string[];
   // The host's own files: its agent directory, its config. See isPiFile.
   piDirs: string[];
+  // The `.pi/skills` folders of the working directory and the session's checkouts. See isPiFile.
+  skillDirs: string[];
   // The host's name in a reason about its own files: "Pi", "Hermes".
   product: string;
   // Extra directories where file changes are allowed, like the project root.
@@ -149,6 +151,8 @@ const withTargets = (paths: string[]) => [...new Set(paths.map(expandHome).flatM
 
 export interface ScopeOptions {
   allowedPaths?: string[];
+  // The git checkouts of the session: the main one and its worktrees.
+  checkouts?: string[];
   credentialPaths?: string[];
   piDirs?: string[];
   product?: string;
@@ -166,6 +170,7 @@ export function makeScope(cwd: string, guarded: string[], options: ScopeOptions 
     root: within(HOME, real) ? undefined : real,
     guarded: withTargets(guarded),
     piDirs: withTargets(options.piDirs ?? []),
+    skillDirs: [real, ...(options.checkouts ?? []).map(realish)].filter((d) => !within(HOME, d) && !hasPiSegment(d)).map((d) => path.join(d, ".pi", "skills")),
     product: options.product ?? "Pi",
     allowed: withTargets(options.allowedPaths ?? []),
     credentials: withTargets(options.credentialPaths ?? []),
@@ -264,9 +269,18 @@ const isGuarded = (p: string | undefined, scope: Scope) => !!p && scope.guarded.
 // Pi's own configuration, instructions and code: its agent directory, any `.pi` directory (a
 // project's Pi config, or a dotfiles copy of the agent directory) and the context files Pi reads
 // in every directory. A change to them changes what later sessions do, so it asks you, also with
-// the chat decider. Your own allow rules can replace that ask.
+// the chat decider. Your own allow rules can replace that ask. A project's skills are the
+// exception, see isProjectSkill; a context file among them still asks.
 const CONTEXT_FILES = new Set(["AGENTS.md", "AGENTS.override.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"]);
-const isPiFile = (p: string | undefined, scope: Scope) => !!p && (p.split(/[\\/]/).includes(".pi") || CONTEXT_FILES.has(path.basename(p)) || scope.piDirs.some((d) => within(p, d)));
+const hasPiSegment = (p: string) => p.split(/[\\/]/).includes(".pi");
+// The rules do not expand globs and braces but bash does, and `.pi/skills/{a,../settings.json}` or
+// `.pi/skills/.?/settings.json` then leaves the folder, so a path with one is not a project skill.
+const isProjectSkill = (p: string, scope: Scope) =>
+  scope.skillDirs.some((d) => {
+    const below = path.relative(d, p);
+    return within(p, d) && !hasPiSegment(below) && !/[*?[{]/.test(below);
+  });
+const isPiFile = (p: string | undefined, scope: Scope) => !!p && ((hasPiSegment(p) && !isProjectSkill(p, scope)) || CONTEXT_FILES.has(path.basename(p)) || scope.piDirs.some((d) => within(p, d)));
 const piAsk = (reason: string): Verdict => ({ action: "ask", reason, firm: true });
 const inTmp = (p: string) => TMP_DIRS.some((d) => within(p, d, true));
 // Provably inside the project or a temp directory.

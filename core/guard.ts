@@ -186,6 +186,7 @@ export function createGuard(config: Config, host: GuardHost, initial?: GuardStat
         piDirs: host.ownDirs,
         product: host.product,
         allowedPaths: [...allowedPaths, ...roots],
+        checkouts: roots,
         credentialPaths: credentials,
         files,
         project: (p) => inCheckout(p, roots),
