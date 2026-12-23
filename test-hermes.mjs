@@ -8,9 +8,13 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const repo = import.meta.dirname;
 const hook = path.join(repo, "hermes", "hook.ts");
+// A path for a shell command. Outside quotes the shell drops a backslash: C:\Users\x would reach the
+// command as C:Usersx.
+const inShell = (p) => p.replaceAll(path.sep, "/");
 const { subject, TOOL_KIND } = await import("./hermes/tools.ts");
 const { chatEndpoint } = await import("./core/openai.ts");
 const { chatFor, historyEntries, providerRegistry, statusText } = await import("./hermes/host.ts");
@@ -60,9 +64,9 @@ check("no arguments at all is left alone", subject("write_file", undefined), und
 
 // The tools that reach a file or a command without naming it in one argument.
 const hostPaths = { skills: "/p/skills", memories: "/p/memories", scripts: "/p/scripts" };
-check("a scheduled script is judged as the file the scheduler will run", subject("cronjob_manage", { action: "create", script: "backup.sh" }, hostPaths), { kind: "bash", label: "cronjob_manage", subject: "/p/scripts/backup.sh" });
+check("a scheduled script is judged as the file the scheduler will run", subject("cronjob_manage", { action: "create", script: "backup.sh" }, hostPaths), { kind: "bash", label: "cronjob_manage", subject: path.join("/p/scripts/backup.sh") });
 check("an absolute script is judged as it stands", subject("cronjob_manage", { action: "update", script: "/srv/nightly.sh" }, hostPaths), { kind: "bash", label: "cronjob_manage", subject: "/srv/nightly.sh" });
-check("a monitor that names a script counts as one", subject("cronjob_manage", { action: "create", monitor: "check.sh" }, hostPaths), { kind: "bash", label: "cronjob_manage", subject: "/p/scripts/check.sh" });
+check("a monitor that names a script counts as one", subject("cronjob_manage", { action: "create", monitor: "check.sh" }, hostPaths), { kind: "bash", label: "cronjob_manage", subject: path.join("/p/scripts/check.sh") });
 check("a monitor that is a URL runs nothing", subject("cronjob_manage", { action: "create", monitor: "https://example.com/feed" }, hostPaths), undefined);
 check("a job with only a prompt is left to its own guarded run", subject("cronjob_manage", { action: "create", prompt: "summarise the day" }, hostPaths), undefined);
 check("listing the jobs changes nothing", subject("cronjob_manage", { action: "list" }, hostPaths), undefined);
@@ -176,6 +180,9 @@ await new Promise((done) => server.close(done));
 
 // hermes/hook.ts: one JSON request in, one JSON answer out
 const home = os.homedir();
+// The rules read a path without a drive, such as /Users/x, on the drive of the working directory. The
+// checkout can be on another drive than the home, and the credentialPaths checks would then differ.
+if (process.platform === "win32") process.chdir(home);
 // Not under a temp directory: the rules treat those as scratch space.
 const fixture = path.join(home, "pi-automode-classifier-hermes-test");
 const automode = path.join(fixture, "automode-classifier");
@@ -259,25 +266,28 @@ check("off for this session lets the call through", decide("terminal", { command
 check("on for this session decides as usual", decide("terminal", { command: "git push origin main" }, { enabled: true }).action, "approve");
 check("a read of a credential file asks", decide("read_file", { path: path.join(workspace, ".env") }).action, "approve");
 // A `file://` URL names a local file, so curl reads it: same for wget.
-check("a terminal curl of a file:// URL reads a credential file and asks", decide("terminal", { command: `curl file://${path.join(workspace, ".env")}` }).action, "approve");
+check("a terminal curl of a file:// URL reads a credential file and asks", decide("terminal", { command: `curl ${pathToFileURL(path.join(workspace, ".env"))}` }).action, "approve");
 // credentialPaths names more credential files, and Hermes reads the same key from its own config.
 // Every path here is made up and never read.
 const creds = path.join(home, "pi-automode-classifier-hermes-creds");
-writeConfig({ decider: [], credentialPaths: [path.join(creds, "auth-blob.dat"), path.join(creds, "vaults"), "~/pi-automode-classifier-hermes-vaults"] });
-check("credentialPaths is read from the config", loadConfig(configFile).config.credentialPaths, [path.join(creds, "auth-blob.dat"), path.join(creds, "vaults"), "~/pi-automode-classifier-hermes-vaults"]);
+// On Windows the config takes an entry only in its ~/ form.
+const entry = (p) => (process.platform === "win32" ? inShell(p).replace(inShell(home), "~") : p);
+const credentialPaths = [entry(path.join(creds, "auth-blob.dat")), entry(path.join(creds, "vaults")), "~/pi-automode-classifier-hermes-vaults"];
+writeConfig({ decider: [], credentialPaths });
+check("credentialPaths is read from the config", loadConfig(configFile).config.credentialPaths, credentialPaths);
 check("a read of a credentialPaths file asks", decide("read_file", { path: path.join(creds, "auth-blob.dat") }).action, "approve");
 check("a credentialPaths entry written with ~ asks", decide("read_file", { path: "~/pi-automode-classifier-hermes-vaults/token.dat" }).action, "approve");
 check("a credentialPaths folder covers what is under it", decide("search_files", { path: path.join(creds, "vaults/token.dat") }).action, "approve");
-check("a command that reads a credentialPaths file asks", decide("terminal", { command: `cat ${path.join(creds, "auth-blob.dat")}` }).action, "approve");
-check("a command that reads a credentialPaths file by redirect asks", decide("terminal", { command: `tee /tmp/out < ${path.join(creds, "auth-blob.dat")}` }).action, "approve");
-check("a command that reads a built-in credential file by redirect asks", decide("terminal", { command: `tee /tmp/out < ${path.join(workspace, ".env")}` }).action, "approve");
+check("a command that reads a credentialPaths file asks", decide("terminal", { command: `cat ${inShell(path.join(creds, "auth-blob.dat"))}` }).action, "approve");
+check("a command that reads a credentialPaths file by redirect asks", decide("terminal", { command: `tee /tmp/out < ${inShell(path.join(creds, "auth-blob.dat"))}` }).action, "approve");
+check("a command that reads a built-in credential file by redirect asks", decide("terminal", { command: `tee /tmp/out < ${inShell(path.join(workspace, ".env"))}` }).action, "approve");
 check("a path under no credentialPaths entry runs", decide("read_file", { path: path.join(creds, "notes.txt") }), { action: "allow" });
-check("code that opens a credentialPaths file asks", decide("terminal", { command: `python -c "print(open('${path.join(creds, "vaults/token.dat")}').read())"` }).action, "approve");
+check("code that opens a credentialPaths file asks", decide("terminal", { command: `python -c "print(open('${inShell(path.join(creds, "vaults/token.dat"))}').read())"` }).action, "approve");
 // The ask for a credentialPaths read is firm: it stays a block with no UI even when withoutUi
 // says to allow what needs a prompt.
-writeConfig({ decider: [], credentialPaths: [path.join(creds, "vaults")], withoutUi: { onAsk: "allow" } });
+writeConfig({ decider: [], credentialPaths: [entry(path.join(creds, "vaults"))], withoutUi: { onAsk: "allow" } });
 check("with no way to ask, an ordinary ask runs", decide("terminal", { command: "git push origin main" }, { hasUI: false }), { action: "allow" });
-check("a credentialPaths command is still blocked with no way to ask", decide("terminal", { command: `cat ${path.join(creds, "vaults/token.dat")}` }, { hasUI: false }).action, "block");
+check("a credentialPaths command is still blocked with no way to ask", decide("terminal", { command: `cat ${inShell(path.join(creds, "vaults/token.dat"))}` }, { hasUI: false }).action, "block");
 check("a credentialPaths read_file is still blocked with no way to ask", decide("read_file", { path: path.join(creds, "vaults/token.dat") }, { hasUI: false }).action, "block");
 check("a built-in credential read is still blocked with no way to ask", decide("read_file", { path: path.join(workspace, ".env") }, { hasUI: false }).action, "block");
 for (const [label, bad] of [
@@ -337,7 +347,7 @@ const llmConfig = (llm = {}) => ({ decider: ["llm"], llm: { provider: "pc", mode
 const downloaded = path.join(workspace, "downloaded.sh");
 fs.writeFileSync(downloaded, "#!/bin/sh\necho downloaded\n");
 writeConfig({ decider: [], rules: { allow: ["curl *"] } });
-check("a download your own rule allows runs", decide("terminal", { command: `curl -o ${downloaded} http://example.com/x.sh` }, same), { action: "allow" });
+check("a download your own rule allows runs", decide("terminal", { command: `curl -o ${inShell(downloaded)} http://example.com/x.sh` }, same), { action: "allow" });
 const { config: endingConfig } = loadConfig(configFile);
 const said = transcriptItems(endings.map((message) => ({ message })), endingConfig.llm, undefined, new Map([["c1", "blocked-by-permissions"]]));
 check("what the guard recorded about a call beats what its result says", said.filter((i) => i.kind === "tool")[0].outcome, "blocked-by-permissions");
@@ -445,8 +455,8 @@ check(
   const far = path.join(box + "-far");
   git("worktree", "add", "-q", "-b", "near", near);
   git("worktree", "add", "-q", "-b", "far", far);
-  check("a worktree added later next to the checkout counts", decide("terminal", { command: `echo hi > ${path.join(near, "n.txt")}` }, there), { action: "allow" });
-  ok("a worktree added later elsewhere does not run", decide("terminal", { command: `echo hi > ${path.join(far, "n.txt")}` }, there).action !== "allow", "it ran");
+  check("a worktree added later next to the checkout counts", decide("terminal", { command: `echo hi > ${inShell(path.join(near, "n.txt"))}` }, there), { action: "allow" });
+  ok("a worktree added later elsewhere does not run", decide("terminal", { command: `echo hi > ${inShell(path.join(far, "n.txt"))}` }, there).action !== "allow", "it ran");
   fs.rmSync(box, { recursive: true, force: true });
   fs.rmSync(far, { recursive: true, force: true });
 }
@@ -466,7 +476,7 @@ const rows = String(status.text).split("\n");
 ok("status is on", rows[0] === "Auto mode: on", rows[0]);
 ok("status lists the scorer by endpoint and name", rows.some((r) => r.startsWith("2. Classifier:") && r.includes("pc/lancet, via Hermes") && r.includes("ask >=")), rows[1]);
 ok("status lists the chat model by endpoint and name", rows.some((r) => r.startsWith("3. LLM:") && r.includes("pc/flash, via Hermes") && r.includes("two-stage")), rows[2]);
-ok("status names the config and the log", rows.some((r) => r.includes("~/" + path.basename(fixture) + "/automode-classifier/config.json")) && rows.some((r) => r.includes("decisions.jsonl")), rows.join(" | "));
+ok("status names the config and the log", rows.some((r) => r.includes(path.join("~", path.basename(fixture), "automode-classifier/config.json"))) && rows.some((r) => r.includes("decisions.jsonl")), rows.join(" | "));
 ok("status shows the counts of this session", rows.some((r) => r.startsWith("Session:") && r.includes("allowed by rule") && r.includes("2 LLM denials (2 in a row)")), rows.join(" | "));
 fs.rmSync(configFile, { force: true });
 const missing = ask({ mode: "status", config: configFile, log: logFile, guarded: [], ownDirs: [], hasUI: true, providers: {} });

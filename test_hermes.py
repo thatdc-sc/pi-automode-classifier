@@ -223,6 +223,10 @@ class Wrapper(unittest.TestCase):
         stub = node / "node"
         stub.write_text('#!/bin/sh\necho v26.1.0\n')
         stub.chmod(0o755)
+        if os.name == "nt":  # Windows cannot start the stub, a shell script: its version is taken as read
+            started = mock.patch.object(self.nh, "_new_enough", lambda binary: binary == str(stub))
+            started.start()
+            self.addCleanup(started.stop)
         with patch_env({"HOME": str(FIXTURE), "HERMES_HOME": str(FIXTURE / ".hermes" / "profiles" / "tech"), "PATH": "/nonexistent"}):
             self.nh._NODE = None
             try:
@@ -298,7 +302,7 @@ class Wrapper(unittest.TestCase):
         self.write_config({"decider": [], "rules": {"allow": ["curl *"]}})
         downloaded = self.workspace / "downloaded.sh"
         downloaded.write_text("#!/bin/sh\necho hi\n")
-        self.assertIsNone(self.ctx.guard("terminal", {"command": f"curl -o {downloaded} http://example.com/x.sh"}))
+        self.assertIsNone(self.ctx.guard("terminal", {"command": f"curl -o {downloaded.as_posix()} http://example.com/x.sh"}))
         answer = self.ctx.guard("terminal", {"command": "./downloaded.sh"})
         self.assertEqual(answer["action"], "approve")
         self.assertIn("downloaded in this session", answer["message"])
@@ -361,6 +365,7 @@ class Wrapper(unittest.TestCase):
             self.nh.run_guard = real
         self.assertEqual(answer["action"], "approve")
 
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM: terminate() ends the process at once")
     def test_a_guard_that_is_late_gets_one_sigterm(self):
         """A node child this side gave up on is asked to stop, not killed: a kill can cut a state
         file between the write and the rename."""
