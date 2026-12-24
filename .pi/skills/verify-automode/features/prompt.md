@@ -29,6 +29,5 @@ Preconditions: none beyond the baseline. The config asks for `touch asked*`.
 
 ## Gotchas
 
-- **Fails on Windows as of 2b7daa1**, in the step `a new session still allows the folder`. The choice saves `~\notes`, and the config only expands a leading `~/`, so the next session asks again. It passes on Linux.
 - With a chat model set, a write outside the project goes to the model and usually shows no prompt. The folder journey sets `"decider": []` to reach the prompt.
 - A pattern that came from the user's own `ask` rule is offered for the session only, never as `Always allow`.
