@@ -27,6 +27,5 @@ Preconditions: none beyond the baseline. The config denies `touch denied*`.
 
 ## Gotchas
 
-- Known gap on Windows: a path with backslashes inside double quotes is misread, so the command runs unchecked. `drive.mjs call bash 'cat "C:\nowhere\.ssh\id_rsa"'` shows `allow` where the same path with `/` asks. No journey covers it yet.
 - The config is read when a session starts. A change to it does nothing in a session that is already open.
 - Rules that depend on what an earlier command left on disk, such as running a downloaded script, cannot be shown here, because nothing is written. `test.mjs` covers them.
