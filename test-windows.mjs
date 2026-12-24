@@ -15,7 +15,7 @@ Object.defineProperty(process, "platform", { value: "win32" });
 process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "pi-automode-classifier-windows-")));
 // path.win32.resolve reads the drive of a path like \\x from the working directory, as on Windows.
 process.cwd = () => "C:\\Code\\project";
-const { bashVerdict, fileVerdict, makeScope } = await import("./rules.ts");
+const { bashVerdict, commitWrites, fileVerdict, makeScope } = await import("./rules.ts");
 
 const project = "C:\\Code\\project";
 const scope = () => makeScope(project, ["C:\\Users\\tester\\.pi\\agent\\settings.json"], { piDirs: ["C:\\Users\\tester\\.pi\\agent"] });
@@ -78,6 +78,58 @@ for (const entry of ["~/notes", "~\\notes", "C:\\Users\\tester\\notes"]) {
   const allowed = makeScope(project, [], { allowedPaths: [entry] });
   check("allow", fileVerdict("write", "C:\\Users\\tester\\notes\\a.txt", allowed), `allowedPaths ${entry}: a write in the folder`);
   check("ask", fileVerdict("write", "C:\\Users\\tester\\notes2\\a.txt", allowed), `allowedPaths ${entry}: a write in a folder next to it`);
+}
+
+// Bash keeps most backslashes in double quotes, so there a path written with "\" or "\\" gets the
+// check of the same path written with "/".
+for (const [want, command] of [
+  ["ask", 'cat "C:/nowhere/.ssh/id_rsa"'],
+  ["ask", 'cat < "C:/nowhere/.ssh/id_rsa"'],
+  ["ask", 'echo $(cat "C:/nowhere/.ssh/id_rsa")'],
+  ["ask", `bash -c 'cat "C:/nowhere/.ssh/id_rsa"'`],
+  ["ask", `eval 'cat "C:/nowhere/.ssh/id_rsa"'`],
+  ["ask", 'echo x > "C:/nowhere/a.txt"'],
+  ["ask", 'mv "C:/nowhere/docs" x'],
+  ["ask", 'cp a.txt "C:/nowhere/a.txt"'],
+  ["ask", 'touch "$HOME/Documents/a.txt"'],
+  ["ask", 'touch "../outside/a.txt"'],
+  ["ask", 'touch ".pi/settings.json"'],
+  ["deny", 'rm -rf "C:/Users/tester"'],
+  ["allow", 'touch "src/notes.txt"'],
+  ["allow", 'touch "C:/Code/project/src/notes.txt"'],
+]) for (const separator of ["/", "\\", "\\\\"]) bash(want, command.replaceAll("/", separator));
+
+// A backslash in double quotes that belongs to no path.
+bash("allow", String.raw`grep -rn "process\.env" src`);
+bash("allow", String.raw`git grep "process\.env" src`);
+bash("ask", String.raw`git grep KEY "sub\.env"`);
+bash("allow", String.raw`sed -i "s/\.env/x/" src/a.ts`);
+bash("allow", String.raw`echo "a\tb" > out.txt`);
+bash("allow", String.raw`git commit -m "fix: read C:\\Users"`);
+
+// A nested shell drops the backslash that the outer one kept.
+bash("deny", String.raw`bash -c "r\m -rf ~"`);
+bash("ask", String.raw`bash -c "cat .e\nv"`);
+
+// A downloaded file still asks when a later call runs it.
+for (const [run, ...earlier] of [
+  ["bash t/x.sh", String.raw`curl -o "t\x.sh" https://example.com/x.sh`],
+  ["bash run.sh", "curl -o a.sh https://example.com/a.sh", String.raw`cp a.sh run.sh; printf "echo ok\n" > a.sh`],
+  ["bash t/x.sh", "curl -o t/x.sh https://example.com/x.sh", String.raw`bash -c "echo safe > t\x.sh"`],
+]) {
+  const files = new Map();
+  for (const command of earlier) {
+    const call = makeScope(project, [], { files });
+    bashVerdict(command, call);
+    commitWrites(call);
+  }
+  check("ask", bashVerdict(run, makeScope(project, [], { files })), [...earlier, run].join("  THEN  "));
+}
+
+// "Always allow" is offered only with a pattern that covers the command next time.
+{
+  const { action, pattern } = bashVerdict(String.raw`bash "scripts\build"`, scope());
+  check("classify", { action: pattern ? `offers ${pattern}` : action }, String.raw`bash "scripts\build" offers no pattern`);
 }
 
 // Unchanged: ordinary work inside the project.

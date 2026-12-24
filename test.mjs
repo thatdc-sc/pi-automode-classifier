@@ -1472,6 +1472,9 @@ check("x", { action: bashVerdict("llamastash api-key", scope()).critical ? "x" :
 bash("allow", "systemctl --user show-environment");
 bash("ask", "systemctl --user import-environment QT_QPA_PLATFORMTHEME");
 
+// Windows: stat throws for a share that cannot be reached.
+if (process.platform === "win32") bash("ask", 'cp a.txt "//127.0.0.1/pi-amc-none/a.txt"');
+
 fs.rmSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

@@ -144,6 +144,8 @@ export interface Scope {
   vars?: Map<string, string>;
   // Variables of a `for` loop over literal words, so they only ever hold one of those words.
   loopVars?: Set<string>;
+  // The command is read with `parse(..., slashes)`, and so is the text of a nested shell.
+  slashes?: boolean;
 }
 
 const expandHome = (p: string) => (p === "~" || p.startsWith("~/") ? HOME + p.slice(1) : p);
@@ -494,6 +496,7 @@ function credentialRead(name: string, args: string[], cmd: Simple, scope: Scope)
   if (!NAMES_ONLY.has(name) && !inPlace) {
     words = args;
     if (PATTERN_FIRST.has(name)) words = operands(args).slice(1);
+    else if (name === "git" && args[0] === "grep") words = operands(args).slice(2);
     else if (COPIERS.has(name)) words = operands(args).slice(0, -1);
     // `--env-file .env` hands the file to a program and shows nothing.
     words = words.filter((w, i) => !/^--env-file(=|$)/.test(w) && words[i - 1] !== "--env-file");
@@ -546,7 +549,8 @@ function matchParen(s: string, open: number): number {
   return -1;
 }
 
-export function parse(command: string, depth = 0): Parsed {
+// `slashes` reads a backslash that bash keeps in double quotes as "/", see bashVerdict.
+export function parse(command: string, depth = 0, slashes = false): Parsed {
   const result: Parsed = { cmds: [], opaque: depth > 4, grouped: false };
   if (result.opaque) return result;
   const s = command;
@@ -579,7 +583,7 @@ export function parse(command: string, depth = 0): Parsed {
   };
   // Parses a substitution body as extra commands.
   const absorb = (inner: string) => {
-    const sub = parse(inner, depth + 1);
+    const sub = parse(inner, depth + 1, slashes);
     for (const c of sub.cmds) c.subshell = true;
     result.cmds.push(...sub.cmds);
     result.opaque ||= sub.opaque;
@@ -628,8 +632,11 @@ export function parse(command: string, depth = 0): Parsed {
       hasWord = true;
       let j = i + 1;
       for (; j < s.length && s[j] !== '"'; j++) {
-        if (s[j] === "\\" && j + 1 < s.length) word += s[++j];
-        else if (s[j] === "$" && s[j + 1] === "(") {
+        if (s[j] === "\\" && j + 1 < s.length) {
+          const escaped = s[++j];
+          if (slashes && !/[$`"\n]/.test(escaped)) word += "/";
+          if (!slashes || escaped !== "\\") word += escaped;
+        } else if (s[j] === "$" && s[j + 1] === "(") {
           const end = matchParen(s, j + 1);
           if (end < 0) return { ...result, opaque: true };
           nested(s.slice(j + 2, end));
@@ -847,11 +854,20 @@ const hasFlag = (args: string[], short: string, long?: string) =>
 
 // ---- rules for one simple command ----
 
+// On Windows statSync throws for a share it cannot reach, even with `throwIfNoEntry: false`.
+function isDirectory(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function writeTargets(cmd: string, args: string[], scope: Scope, literalInput = false): Verdict {
   const paths = FIRST_OPERAND_NOT_PATH.has(cmd) ? operands(args).slice(1) : operands(args);
   const sources = paths.slice(0, -1);
   const dest = paths.length > 1 ? resolveWord(paths.at(-1)!, scope) : undefined;
-  const intoDir = COPIERS.has(cmd) && paths.length > 1 && (sources.length > 1 || paths.at(-1)!.endsWith("/") || (!!dest && fs.statSync(dest, { throwIfNoEntry: false })?.isDirectory()));
+  const intoDir = COPIERS.has(cmd) && paths.length > 1 && (sources.length > 1 || paths.at(-1)!.endsWith("/") || (!!dest && isDirectory(dest)));
   const targets = WRITERS[cmd] === "last" ? paths.slice(-1) : paths;
   for (const t of targets) {
     // Copied into a directory, the files land inside it: `cp a.rs /tmp` writes /tmp/a.rs.
@@ -1183,11 +1199,11 @@ function command(cmd: Simple, scope: Scope, depth: number): Verdict {
   if (SHELLS.has(name)) {
     if (args[0] === "-n") return verdict;
     const c = args.findIndex((a) => /^-[a-zA-Z]*c$/.test(a));
-    if (c >= 0 && depth <= 3) return worst(verdict, evaluateParsed(parse(args[c + 1] ?? ""), scope, depth + 1));
+    if (c >= 0 && depth <= 3) return worst(verdict, evaluateParsed(parse(args[c + 1] ?? "", 0, scope.slashes), scope, depth + 1));
     const [script, ...rest] = afterFlags(args, /^[-+]o$/);
     return worst(verdict, (c < 0 && script && !cmd.heredoc && runFile(script, rest, scope)) || classify(`runs a script with ${name}`));
   }
-  if (name === "eval") return worst(verdict, evaluateParsed(parse(args.join(" ")), scope, depth + 1));
+  if (name === "eval") return worst(verdict, evaluateParsed(parse(args.join(" "), 0, scope.slashes), scope, depth + 1));
   // `uv run pytest` and similar: the rest of the line is the command.
   if (RUNNERS[name] && operands(args)[0] === RUNNERS[name]) {
     const inner = afterFlags(args.slice(args.indexOf(RUNNERS[name]) + 1), /^(--with|--python|-p|--project|--group|--extra|--env-file|--directory)$/);
@@ -1348,7 +1364,19 @@ function evaluateParsed(parsed: Parsed, scope: Scope, depth: number): Verdict {
 
 export function bashVerdict(command: string, scope: Scope): Verdict {
   if (FORK_BOMB.test(command)) return deny("fork bomb");
-  const verdict = evaluateParsed(parse(command), scope, 0);
+  let verdict = evaluateParsed(parse(command), scope, 0);
+  // A Windows path in double quotes keeps its backslashes, but a nested shell or a program such as git
+  // may still drop them. So both readings are judged, and the stricter verdict counts.
+  if (WINDOWS && command.includes("\\")) {
+    const pending: SessionFiles = new Map();
+    const kept = evaluateParsed(parse(command, 0, true), { ...scope, slashes: true, pending }, 0);
+    // A pattern of one reading does not cover the other.
+    const covers = verdict.action === "allow" || kept.action === "allow" || verdict.pattern === kept.pattern;
+    verdict = worst(verdict, kept);
+    if (!covers) verdict = { ...verdict, pattern: undefined };
+    // This reading may name a file the command does not write, so it never makes one trusted.
+    for (const [p, origin] of pending) if (origin !== "authored") note(p, origin, scope);
+  }
   if (verdict.action === "deny") return verdict;
   return forDecider(PIPE_TO_SHELL.test(command) ? worst(verdict, criticalAsk("downloads code and runs it")) : verdict, scope);
 }
