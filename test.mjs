@@ -775,7 +775,7 @@ await handle("block", "user ask rule", "bash", { command: "niri msg output eDP-1
 await handle("run", "user allow rule", "bash", { command: "git push origin main" }, false);
 await handle("block", "guardedPaths entry", "bash", { command: "cat x > ~/guarded-by-config/unit.service" }, false);
 // Allowing a folder for the session: other files in it run without a prompt, other folders still ask.
-const folderOption = `Allow changes in ${worktree.replace(home, "~")} for this session`;
+const folderOption = `Allow changes in ${inShell(worktree.replace(home, "~"))} for this session`;
 await handle("run", "write in a worktree, folder allowed for the session", "write", { path: path.join(worktree, "src/a.ts"), content: "" }, true, folderOption);
 check("x", { action: offered.at(-1)[3] === folderOption ? "x" : `offered ${offered.at(-1)[3]}` }, "handler: the prompt offers the worktree folder");
 await handle("run", "another file in that folder, no prompt", "edit", { path: path.join(worktree, "tests/deep/b.ts") }, true);
@@ -959,10 +959,14 @@ await viaStub("run", "Always allow a pattern", "bash", { command: "othertool pus
 await viaStub("run", "the saved pattern applies at once", "bash", { command: "othertool push risky again" });
 await viaStub("run", "Always allow a script pattern a model asked about", "bash", { command: "bash ./other.sh risky" }, 'Always allow "bash ./other.sh *"');
 await viaStub("run", "the saved script pattern applies at once", "bash", { command: "bash ./other.sh risky --all" });
-await viaStub("run", "Always allow a folder", "write", { path: "~/pi-amc-always-dir/a.txt", content: "" }, `Always allow changes in ${path.join("~", "pi-amc-always-dir")}`);
+await viaStub("run", "Always allow a folder", "write", { path: "~/pi-amc-always-dir/a.txt", content: "" }, "Always allow changes in ~/pi-amc-always-dir");
 await viaStub("run", "the saved folder applies at once", "edit", { path: "~/pi-amc-always-dir/b.txt" });
 const saved = loadConfig(CONFIG_FILE);
-check("x", { action: !saved.error && saved.config.rules.allow.join() === 'othertool push *,bash ./other.sh *' && saved.config.allowedPaths.join() === path.join("~", "pi-amc-always-dir") ? "x" : JSON.stringify(saved) }, "prompt: Always allow is saved to the config file and the file still loads");
+check("x", { action: !saved.error && saved.config.rules.allow.join() === 'othertool push *,bash ./other.sh *' && saved.config.allowedPaths.join() === "~/pi-amc-always-dir" ? "x" : JSON.stringify(saved) }, "prompt: Always allow is saved to the config file and the file still loads");
+check("allow", fileVerdict("write", "~/pi-amc-always-dir/c.txt", scope(project, { allowedPaths: saved.config.allowedPaths })), "prompt: a new session still allows the saved folder");
+const besideHome = path.join(`${home}2`, "x");
+await viaStub("block", "a folder beside the home whose name starts like it", "write", { path: path.join(besideHome, "a.txt"), content: "" }, "Block");
+lastOffer(["Allow once", "Allow for this session", "Block", `Allow changes in ${besideHome} for this session`, `Always allow changes in ${besideHome}`], "a folder beside the home is offered by its full path");
 stopClassifierProcess();
 {
   // A 0.2 config: no decider, and every prompt says why.

@@ -172,7 +172,7 @@ export function makeScope(cwd: string, guarded: string[], options: ScopeOptions 
     piDirs: withTargets(options.piDirs ?? []),
     skillDirs: [real, ...(options.checkouts ?? []).map(realish)].filter((d) => !within(HOME, d) && !hasPiSegment(d)).map((d) => path.join(d, ".pi", "skills")),
     product: options.product ?? "Pi",
-    allowed: withTargets(options.allowedPaths ?? []),
+    allowed: withTargets((options.allowedPaths ?? []).map((p) => (WINDOWS ? p.replace(/^~\\/, "~/") : p))),
     credentials: withTargets(options.credentialPaths ?? []),
     rules: options.rules,
     picked: options.picked,

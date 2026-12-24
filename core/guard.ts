@@ -362,7 +362,7 @@ export function createGuard(config: Config, host: GuardHost, initial?: GuardStat
       // and then the wider one, for a command's pattern or a folder outside the working directory.
       // The wider choice can also be saved to the config file, except a pattern that came from an
       // ask: that one is the ask itself, so it is offered for the session only.
-      const dir = verdict.dir?.replace(HOME, "~");
+      const dir = verdict.dir && within(verdict.dir, HOME) ? `~/${path.relative(HOME, verdict.dir).replaceAll(path.sep, "/")}` : verdict.dir;
       const covers = dir ? `changes in ${dir}` : verdict.pattern ? `"${verdict.pattern}"` : undefined;
       const wider = covers ? `Allow ${covers} for this session` : undefined;
       const always = covers && !verdict.fromAsk ? `Always allow ${covers}` : undefined;
