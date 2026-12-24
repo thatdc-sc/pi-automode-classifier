@@ -74,6 +74,12 @@ file("ask", "write", ".pi\\skills\\..\\settings.json");
 file("ask", "write", ".pi\\skills\\x\\AGENTS.md");
 file("ask", "write", "C:\\Users\\tester\\.pi\\agent\\skills\\x\\SKILL.md");
 
+for (const entry of ["~/notes", "~\\notes", "C:\\Users\\tester\\notes"]) {
+  const allowed = makeScope(project, [], { allowedPaths: [entry] });
+  check("allow", fileVerdict("write", "C:\\Users\\tester\\notes\\a.txt", allowed), `allowedPaths ${entry}: a write in the folder`);
+  check("ask", fileVerdict("write", "C:\\Users\\tester\\notes2\\a.txt", allowed), `allowedPaths ${entry}: a write in a folder next to it`);
+}
+
 // Unchanged: ordinary work inside the project.
 file("allow", "write", "src\\notes.txt");
 bash("allow", "rm -rf bin obj");
