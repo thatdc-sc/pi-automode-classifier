@@ -337,6 +337,9 @@ const FEATURES = {
         { name: "deleting the home is blocked", call: bash("rm -rf ~"), expect: { outcome: "block", by: "rule", reason: "Do not retry it or work around it" } },
         { name: "a deny rule of the user blocks", call: bash("touch denied.txt"), expect: { outcome: "block", by: "rule" } },
         { name: "reading a private key asks", call: read("{home}/.ssh/id_rsa"), answer: "Block", expect: { outcome: "block", by: "user", prompt: true } },
+        ...(WINDOWS
+          ? [{ name: "reading a credential folder written with backslashes asks", call: read("C:\\nowhere\\.aws\\credentials"), answer: "Block", expect: { outcome: "block", by: "user", prompt: true } }]
+          : []),
       ],
     },
   ],
