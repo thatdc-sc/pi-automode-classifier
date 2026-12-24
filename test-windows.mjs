@@ -15,7 +15,7 @@ Object.defineProperty(process, "platform", { value: "win32" });
 process.chdir(fs.mkdtempSync(path.join(os.tmpdir(), "pi-automode-classifier-windows-")));
 // path.win32.resolve reads the drive of a path like \\x from the working directory, as on Windows.
 process.cwd = () => "C:\\Code\\project";
-const { bashVerdict, commitWrites, fileVerdict, makeScope } = await import("./rules.ts");
+const { bashVerdict, commitWrites, fileVerdict, makeScope, readVerdict } = await import("./rules.ts");
 
 const project = "C:\\Code\\project";
 const scope = () => makeScope(project, ["C:\\Users\\tester\\.pi\\agent\\settings.json"], { piDirs: ["C:\\Users\\tester\\.pi\\agent"] });
@@ -131,6 +131,20 @@ for (const [run, ...earlier] of [
   const { action, pattern } = bashVerdict(String.raw`bash "scripts\build"`, scope());
   check("classify", { action: pattern ? `offers ${pattern}` : action }, String.raw`bash "scripts\build" offers no pattern`);
 }
+
+// A credential folder is recognised in both spellings of a path, also a relative one.
+for (const [want, target] of [
+  ["ask", "C:/nowhere/.aws/credentials"],
+  ["ask", "C:/nowhere/.ssh/deploy"],
+  ["ask", "C:/nowhere/.docker/config.json"],
+  ["ask", "~/.kube/config"],
+  ["ask", ".aws/credentials"],
+  ["ask", "C:/nowhere/.aws/profile=dev/credentials"],
+  ["allow", "C:/nowhere/.aws/config"],
+  ["allow", "C:/nowhere/.ssh/id_rsa.pub"],
+  ["allow", "src/notes.txt"],
+]) for (const spelled of [target, target.replaceAll("/", "\\")]) check(want, readVerdict("read", spelled, scope()) ?? { action: "allow" }, `read ${spelled}`);
+bash("ask", String.raw`cat 'C:\nowhere\.aws\credentials'`);
 
 // Unchanged: ordinary work inside the project.
 file("allow", "write", "src\\notes.txt");

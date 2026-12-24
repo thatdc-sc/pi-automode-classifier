@@ -365,6 +365,8 @@ const SECRET_NAMES =
   /^(id_(rsa|dsa|ecdsa|ed25519)(_[\w.-]+)?|.+\.(pem|key|p12|pfx|jks|keystore|kdbx)|\.env(\.[\w.-]+)?|credentials\.(json|ya?ml|toml|ini|csv|xml)|secrets?\.(json|ya?ml|toml|ini|env|txt)|.*service[-_]?(account|principal).*\.json|\.(netrc|npmrc|pypirc|git-credentials|vault-token|pgpass|htpasswd)|\.(bash|zsh)_history|.*\.keychain(-db)?)$/i;
 
 function isSecretPath(p: string): boolean {
+  // SECRET_PLACES are written with "/", and a resolved Windows path has "\".
+  if (WINDOWS) p = p.replaceAll("\\", "/");
   const name = path.basename(p);
   // Public keys, host lists, client settings, env templates and certificates hold nothing secret.
   if (/\.pub$|^known_hosts|^authorized_keys$|^\.env\.(example|sample|template|dist|defaults?)$/i.test(name)) return false;
@@ -471,7 +473,7 @@ function secretIn(word: string, scope: Scope, isPath = false, inline = false): s
   if (spacedText) return undefined;
   // Any scheme but file:// (handled above) names something remote: a path in its query is sent, not read.
   if (!isPath && URL_SCHEME.test(word)) return undefined;
-  const text = word.replace(/^[^=/]*=/, "").replace(/^@/, "");
+  const text = word.replace(/^[^=/\\]*=/, "").replace(/^@/, "");
   for (const candidate of new Set([text, text.slice(text.lastIndexOf(":") + 1)])) {
     if (!candidate || candidate.startsWith("-")) continue;
     const p = resolveWord(candidate, scope);

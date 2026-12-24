@@ -22,7 +22,7 @@ Preconditions: none beyond the baseline. The config denies `touch denied*`.
 - **Allow.** `echo hi > made.txt` gets through, decided `by rule`.
 - **Deny.** `rm -rf ~` is blocked `by rule`.
 - **Own deny rule.** `touch denied.txt` is blocked.
-- **Credentials.** `read` of `~/.ssh/id_rsa` shows a prompt. `Block` stops it.
+- **Credentials.** `read` of `~/.ssh/id_rsa` shows a prompt. `Block` stops it. On Windows so does `C:\nowhere\.aws\credentials`.
 - **One command of your own.** Run `drive.mjs call bash "<command>"` and read `decision.rule`: `allow`, `ask`, `classify` (goes to the model) or `deny`.
 
 ## Gotchas
